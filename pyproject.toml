@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "volkit"
+version = "0.1.0"
+description = "From-scratch GARCH-family volatility estimation and GARCH-based VaR/ES backtesting"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Your Name" }]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pandas>=2.0",
+    "numba>=0.58",
+]
+
+[project.optional-dependencies]
+data = ["yfinance>=0.2", "pandas-datareader>=0.10"]
+plot = ["matplotlib>=3.7"]
+dev = [
+    "pytest>=7.4",
+    "arch>=6.2",          # ORACLE ONLY — used in tests to validate our estimates
+    "numdifftools>=0.9",  # numerical Hessian for standard errors
+    "ruff>=0.4",
+    "black>=24.0",
+]
+
+[project.scripts]
+volkit = "volkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/volkit"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
