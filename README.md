@@ -12,8 +12,9 @@ hand and validated against the `arch` library in the test suite. `arch` is used
 - **GARCH(1,1), GJR-GARCH, EGARCH** estimation via maximum likelihood, with
   Gaussian, standardized Student-t, and **Hansen (1994) skewed-t** innovations.
 - Numba-accelerated variance recursions; constrained optimization via
-  unconstrained reparameterization; standard errors from the numerical Hessian
-  (delta-method through the transform).
+  unconstrained reparameterization; robust (Bollerslev-Wooldridge) standard
+  errors by default, delta-method through the transform, with a
+  Hessian-conditioning guard and constraint-boundary detection.
 - Forecasting (analytic for GARCH/GJR, simulated for EGARCH), AIC/BIC,
   persistence/half-life, Ljung–Box diagnostics on z and z².
 - **Risk engine:** rolling out-of-sample VaR/ES with Kupiec and Christoffersen
@@ -149,9 +150,16 @@ parameters are mapped back so the constraints hold *by construction*:
 
 The negative log-likelihood runs the Numba recursion, evaluates the distribution
 log-likelihood, and returns a finite penalty on invalid regions so L-BFGS-B
-steps away cleanly. **Standard errors** come from the inverse numerical Hessian
-of the neg-log-likelihood, pushed through the transform with the **delta method**
-(numerical Jacobian) so they are reported in the natural parameter space.
+steps away cleanly. Convergence is judged by the gradient at the optimum (not
+just the solver's flag, which raises false alarms at flat optima).
+
+**Standard errors** default to the **robust Bollerslev-Wooldridge sandwich**
+`H⁻¹ (G'G) H⁻¹` (valid under distributional misspecification, matching `arch`),
+with `cov_type="hessian"` available for the inverse observed information `H⁻¹`.
+Both are pushed through the transform with the **delta method** so they are
+reported in the natural parameter space. SEs are voided (NaN) with a warning
+when the Hessian is ill-conditioned or a parameter sits on a constraint
+boundary, where the asymptotic-normal SE does not hold.
 
 **Backcast.** The recursion seed `sigma2[0]` uses a RiskMetrics-style EWMA of
 early squared residuals (λ = 0.94) rather than a flat sample variance — this

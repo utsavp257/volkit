@@ -15,9 +15,25 @@ import numpy as np
 from scipy import special, stats
 
 
+def normal_loglik_obs(eps: np.ndarray, sigma2: np.ndarray) -> np.ndarray:
+    """Per-observation Gaussian log-likelihood contributions."""
+    return -0.5 * (np.log(2 * np.pi) + np.log(sigma2) + eps ** 2 / sigma2)
+
+
 def normal_loglik(eps: np.ndarray, sigma2: np.ndarray) -> float:
     """ell = -0.5 * sum[ ln(2pi) + ln sigma2 + eps^2/sigma2 ]."""
-    return -0.5 * np.sum(np.log(2 * np.pi) + np.log(sigma2) + eps ** 2 / sigma2)
+    return float(np.sum(normal_loglik_obs(eps, sigma2)))
+
+
+def student_t_loglik_obs(eps: np.ndarray, sigma2: np.ndarray, nu: float) -> np.ndarray:
+    """Per-observation standardized Student-t log-likelihood contributions."""
+    const = (
+        special.gammaln((nu + 1.0) / 2.0)
+        - special.gammaln(nu / 2.0)
+        - 0.5 * np.log(np.pi * (nu - 2.0))
+    )
+    z2 = eps ** 2 / sigma2
+    return const - 0.5 * np.log(sigma2) - (nu + 1.0) / 2.0 * np.log1p(z2 / (nu - 2.0))
 
 
 def student_t_loglik(eps: np.ndarray, sigma2: np.ndarray, nu: float) -> float:
@@ -28,18 +44,7 @@ def student_t_loglik(eps: np.ndarray, sigma2: np.ndarray, nu: float) -> float:
     """
     if nu <= 2.0:
         return -np.inf
-    const = (
-        special.gammaln((nu + 1.0) / 2.0)
-        - special.gammaln(nu / 2.0)
-        - 0.5 * np.log(np.pi * (nu - 2.0))
-    )
-    z2 = eps ** 2 / sigma2
-    ll = (
-        const
-        - 0.5 * np.log(sigma2)
-        - (nu + 1.0) / 2.0 * np.log1p(z2 / (nu - 2.0))
-    )
-    return float(np.sum(ll))
+    return float(np.sum(student_t_loglik_obs(eps, sigma2, nu)))
 
 
 def normal_quantile(alpha: float) -> float:
@@ -69,6 +74,18 @@ def _hansen_constants(nu: float, lam: float):
     return a, b, c
 
 
+def skewt_loglik_obs(
+    eps: np.ndarray, sigma2: np.ndarray, nu: float, lam: float
+) -> np.ndarray:
+    """Per-observation Hansen skewed-t log-likelihood contributions."""
+    a, b, c = _hansen_constants(nu, lam)
+    z = eps / np.sqrt(sigma2)
+    denom = np.where(z < -a / b, 1.0 - lam, 1.0 + lam)
+    kernel = ((b * z + a) / denom) ** 2 / (nu - 2.0)
+    log_g = np.log(b) + np.log(c) - (nu + 1.0) / 2.0 * np.log1p(kernel)
+    return log_g - 0.5 * np.log(sigma2)
+
+
 def skewt_loglik(eps: np.ndarray, sigma2: np.ndarray, nu: float, lam: float) -> float:
     """Hansen (1994) standardized skewed-t log-likelihood (nu > 2, |lam| < 1).
 
@@ -78,12 +95,7 @@ def skewt_loglik(eps: np.ndarray, sigma2: np.ndarray, nu: float, lam: float) -> 
     """
     if nu <= 2.0 or abs(lam) >= 1.0:
         return -np.inf
-    a, b, c = _hansen_constants(nu, lam)
-    z = eps / np.sqrt(sigma2)
-    denom = np.where(z < -a / b, 1.0 - lam, 1.0 + lam)
-    kernel = ((b * z + a) / denom) ** 2 / (nu - 2.0)
-    log_g = np.log(b) + np.log(c) - (nu + 1.0) / 2.0 * np.log1p(kernel)
-    return float(np.sum(log_g - 0.5 * np.log(sigma2)))
+    return float(np.sum(skewt_loglik_obs(eps, sigma2, nu, lam)))
 
 
 def skewt_quantile(alpha: float, nu: float, lam: float) -> float:

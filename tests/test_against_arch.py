@@ -82,6 +82,12 @@ def test_matches_arch_garch_normal():
     assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
     assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
     assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
+    # our default robust (Bollerslev-Wooldridge) SEs match arch's robust SEs
+    for ours_k, arch_k in [("omega", "omega"), ("alpha", "alpha[1]"),
+                           ("beta", "beta[1]")]:
+        assert ours.std_errors[ours_k] == pytest.approx(
+            theirs.std_err[arch_k], rel=0.05
+        )
 
 
 def test_matches_arch_garch_t():

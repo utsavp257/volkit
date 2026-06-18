@@ -23,6 +23,7 @@ def _returns(seed=0, n=1500):
     return eps
 
 
+@pytest.mark.filterwarnings("ignore::UserWarning")  # boundary/conditioning on a tiny series
 @pytest.mark.parametrize("model", [GARCH, GJRGARCH, EGARCH])
 @pytest.mark.parametrize("dist", ["normal", "t", "skewt"])
 def test_fit_runs_and_reports(model, dist):

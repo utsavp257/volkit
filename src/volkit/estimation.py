@@ -25,7 +25,14 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import optimize
 
-from volkit.distributions import normal_loglik, skewt_loglik, student_t_loglik
+from volkit.distributions import (
+    normal_loglik,
+    normal_loglik_obs,
+    skewt_loglik,
+    skewt_loglik_obs,
+    student_t_loglik,
+    student_t_loglik_obs,
+)
 
 _BIG = 1e10  # finite penalty handed to the optimizer for invalid parameter regions
 
@@ -272,27 +279,119 @@ def _default_params(y: np.ndarray, spec) -> dict[str, float]:
 # --------------------------------------------------------------------------- #
 # Standard errors                                                             #
 # --------------------------------------------------------------------------- #
+_MAX_COND = 1e12  # reject SEs from a Hessian this ill-conditioned
+
+
 def _transform_vec(theta: np.ndarray, spec) -> np.ndarray:
     p = transform_params(theta, spec)
     return np.asarray([p[n] for n in param_layout(spec)], dtype=float)
 
 
-def _standard_errors(theta_hat: np.ndarray, y: np.ndarray, spec) -> dict[str, float]:
+def _boundary_params(params: dict[str, float], spec) -> set[str]:
+    """Names of parameters sitting on a constraint boundary.
+
+    Standard asymptotic (symmetric) standard errors are invalid for a parameter
+    on the edge of its feasible set, so these are flagged and their SEs voided.
+    """
+    tol = 1e-4
+    flagged: set[str] = set()
+    if spec.family in ("garch", "gjr"):
+        for k in ("alpha", "gamma", "beta"):
+            if k in params and params[k] < tol:
+                flagged.add(k)
+        persistence = params.get("alpha", 0.0) + params.get("beta", 0.0)
+        if spec.family == "gjr":
+            persistence += params.get("gamma", 0.0) / 2.0
+        if persistence > 1.0 - tol:  # near the stationarity boundary
+            flagged.update(k for k in ("alpha", "beta", "gamma") if k in params)
+    else:  # egarch: only |beta| < 1 is a hard constraint
+        if abs(params["beta"]) > 1.0 - tol:
+            flagged.add("beta")
+    if spec.dist in ("t", "skewt") and params["nu"] < 2.0 + 1e-3:
+        flagged.add("nu")
+    if spec.dist == "skewt" and abs(params["lambda"]) > 1.0 - tol:
+        flagged.add("lambda")
+    return flagged
+
+
+def _loglik_contribs(theta: np.ndarray, y: np.ndarray, spec) -> np.ndarray:
+    """Per-observation log-likelihood contributions at ``theta`` (for the OPG)."""
+    params = transform_params(theta, spec)
+    sigma2, eps = _sigma2_and_eps(params, y, spec)
+    if spec.dist == "t":
+        return student_t_loglik_obs(eps, sigma2, params["nu"])
+    if spec.dist == "skewt":
+        return skewt_loglik_obs(eps, sigma2, params["nu"], params["lambda"])
+    return normal_loglik_obs(eps, sigma2)
+
+
+def _standard_errors(
+    theta_hat: np.ndarray, y: np.ndarray, spec, cov_type: str = "robust"
+) -> dict[str, float]:
+    """Standard errors in the natural (constrained) parameter space.
+
+    ``cov_type``:
+
+    * ``"robust"`` — Bollerslev-Wooldridge sandwich ``H^{-1} (G'G) H^{-1}``,
+      where ``H`` is the Hessian of the negative log-likelihood (observed
+      information) and ``G`` is the matrix of per-observation score vectors.
+      Valid under distributional misspecification (QMLE); this is ``arch``'s
+      default and ours.
+    * ``"hessian"`` — inverse observed information ``H^{-1}`` (valid only if the
+      innovation distribution is correctly specified).
+
+    Returns NaNs (and warns) if the Hessian is too ill-conditioned to trust —
+    e.g. a parameter sitting on its constraint boundary.
+    """
     names = param_layout(spec)
     nan = {n: float("nan") for n in names}
     try:
         import numdifftools as nd
 
         hess = nd.Hessian(lambda th: negloglik(th, y, spec))(theta_hat)
-        cov_theta = np.linalg.inv(hess)
+        if not np.all(np.isfinite(hess)) or np.linalg.cond(hess) > _MAX_COND:
+            warnings.warn(
+                f"{type(spec).__name__}: Hessian is ill-conditioned; standard "
+                "errors are unreliable (a parameter may be on its boundary).",
+                stacklevel=2,
+            )
+            return nan
+        h_inv = np.linalg.inv(hess)
+
+        if cov_type == "robust":
+            scores = nd.Jacobian(lambda th: _loglik_contribs(th, y, spec))(theta_hat)
+            opg = scores.T @ scores
+            cov_theta = h_inv @ opg @ h_inv
+        elif cov_type == "hessian":
+            cov_theta = h_inv
+        else:
+            raise ValueError(f"unknown cov_type {cov_type!r}")
+
         # delta method: cov(g(theta)) = J cov(theta) J^T
         jac = nd.Jacobian(lambda th: _transform_vec(th, spec))(theta_hat)
         cov = jac @ cov_theta @ jac.T
         se = np.sqrt(np.diag(cov))
-        if not np.all(np.isfinite(se)):
-            return nan
-        return {n: float(s) for n, s in zip(names, se)}
-    except Exception:
+
+        # Void SEs for parameters on a constraint boundary (e.g. alpha -> 0):
+        # the transform Jacobian collapses and the asymptotic-normal SE does not
+        # hold there, so report NaN rather than false precision and flag them.
+        on_boundary = _boundary_params(transform_params(theta_hat, spec), spec)
+        out: dict[str, float] = {}
+        boundary: list[str] = []
+        for n, s in zip(names, se):
+            if not np.isfinite(s) or s <= 1e-8 or n in on_boundary:
+                out[n] = float("nan")
+                boundary.append(n)
+            else:
+                out[n] = float(s)
+        if boundary:
+            warnings.warn(
+                f"{type(spec).__name__}: standard error(s) undefined for "
+                f"{', '.join(boundary)} (parameter on a constraint boundary).",
+                stacklevel=2,
+            )
+        return out
+    except np.linalg.LinAlgError:
         return nan
 
 
@@ -301,7 +400,7 @@ def _standard_errors(theta_hat: np.ndarray, y: np.ndarray, spec) -> dict[str, fl
 # --------------------------------------------------------------------------- #
 def fit_mle(
     y: np.ndarray, spec, x0: np.ndarray | None = None, se: bool = True,
-    warn: bool = True,
+    warn: bool = True, cov_type: str = "robust",
 ) -> FitOutput:
     """Maximum-likelihood estimation for a GARCH-family ``spec``.
 
@@ -321,6 +420,9 @@ def fit_mle(
     warn : bool
         Emit a warning if the optimizer reports non-convergence. The rolling
         backtest sets this ``False`` and tracks failures itself.
+    cov_type : {"robust", "hessian"}
+        Standard-error estimator; "robust" is the Bollerslev-Wooldridge
+        sandwich (default), "hessian" the inverse observed information.
     """
     y = np.ascontiguousarray(y, dtype=np.float64)
     if x0 is None:
@@ -351,7 +453,7 @@ def fit_mle(
     params = transform_params(res.x, spec)
     sigma2, eps = _sigma2_and_eps(params, y, spec)
     std_errors = (
-        _standard_errors(res.x, y, spec)
+        _standard_errors(res.x, y, spec, cov_type=cov_type)
         if se
         else {n: float("nan") for n in param_layout(spec)}
     )
