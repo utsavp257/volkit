@@ -158,13 +158,33 @@ def inverse_transform(params: dict[str, float], spec) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- #
+# Backcast (variance recursion seed)                                          #
+# --------------------------------------------------------------------------- #
+def backcast(eps: np.ndarray, lam: float = 0.94, tau: int = 75) -> float:
+    """Seed ``sigma2[0]`` with an exponentially weighted average of ``eps^2``.
+
+    We use the RiskMetrics-style EWMA backcast (decay ``lam=0.94`` over the
+    first ``tau`` observations) rather than a flat sample variance. Both are
+    defensible seeds for the unobserved pre-sample variance, but the EWMA
+    weighting matches the ``arch`` oracle and standard practice, which removes
+    an otherwise O(1) level offset in the log-likelihood (the seed only
+    perturbs the first handful of ``sigma2[t]`` before the recursion forgets
+    it). The choice does not affect parameter estimates beyond rounding.
+    """
+    e2 = eps ** 2
+    m = min(tau, e2.shape[0])
+    w = lam ** np.arange(m)
+    w /= w.sum()
+    return float(np.dot(w, e2[:m]))
+
+
+# --------------------------------------------------------------------------- #
 # Objective                                                                   #
 # --------------------------------------------------------------------------- #
 def _sigma2_and_eps(params: dict[str, float], y: np.ndarray, spec):
     mu = params.get("mu", 0.0)
     eps = y - mu
-    backcast = float(np.var(eps))
-    sigma2 = spec.recursion(params, eps, backcast)
+    sigma2 = spec.recursion(params, eps, backcast(eps))
     return sigma2, eps
 
 

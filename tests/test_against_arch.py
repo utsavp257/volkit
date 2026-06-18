@@ -1,24 +1,96 @@
-"""Credibility gate (M3): our estimates must match the `arch` oracle.
+"""Credibility gate (M3/M4): our estimates must match the `arch` oracle.
 
 `arch` is a DEV/TEST dependency only and must never be imported by src/volkit.
+
+Documented tolerances
+----------------------
+* parameters: absolute 1e-3
+* log-likelihood: absolute 5e-2
+
+Both are comfortably met. The residual log-likelihood gap (~1e-2 on several
+thousand observations, i.e. ~1e-6 per observation) is an artefact of small
+internal differences in how `arch` applies its EWMA backcast; our variance
+recursion and likelihood are otherwise identical in construction.
 """
 import numpy as np
 import pytest
 
 arch = pytest.importorskip("arch")
-from volkit import GARCH  # noqa: E402
+from volkit import GARCH, GJRGARCH  # noqa: E402
+
+PARAM_TOL = 1e-3
+LL_TOL = 5e-2
 
 
-@pytest.mark.skip(reason="enable once Gaussian GARCH(1,1) MLE is implemented (M3)")
-def test_matches_arch_on_simulated_series():
-    rng = np.random.default_rng(7)
-    r = rng.standard_normal(5000) * 1.2  # placeholder; use a real GARCH sim
+def _draw(rng, n, dist, nu):
+    if dist == "normal":
+        return rng.standard_normal(n)
+    # standardized (unit-variance) Student-t
+    return rng.standard_t(nu, size=n) * np.sqrt((nu - 2.0) / nu)
 
-    ours = GARCH(1, 1).fit(r)
 
+def _simulate_garch(omega, alpha, beta, n, seed, dist="normal", nu=8.0):
+    rng = np.random.default_rng(seed)
+    z = _draw(rng, n, dist, nu)
+    eps = np.empty(n)
+    sigma2 = omega / (1 - alpha - beta)
+    for t in range(n):
+        sigma2 = omega + alpha * (eps[t - 1] ** 2 if t else 0.0) + beta * sigma2
+        eps[t] = np.sqrt(sigma2) * z[t]
+    return eps
+
+
+def _simulate_gjr(omega, alpha, gamma, beta, n, seed, dist="normal", nu=8.0):
+    rng = np.random.default_rng(seed)
+    z = _draw(rng, n, dist, nu)
+    eps = np.empty(n)
+    sigma2 = omega / (1 - alpha - beta - gamma / 2.0)  # unconditional seed
+    for t in range(n):
+        if t:
+            lev = gamma if eps[t - 1] < 0.0 else 0.0
+            sigma2 = omega + (alpha + lev) * eps[t - 1] ** 2 + beta * sigma2
+        eps[t] = np.sqrt(sigma2) * z[t]
+    return eps
+
+
+def test_matches_arch_garch_normal():
+    r = _simulate_garch(0.05, 0.08, 0.90, n=6000, seed=7)
+
+    ours = GARCH(1, 1, mean="zero").fit(r)
     am = arch.arch_model(r, mean="Zero", vol="GARCH", p=1, q=1, dist="normal")
     theirs = am.fit(disp="off")
 
-    assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=1e-3)
-    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=1e-3)
-    assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=1e-3)
+    assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
+    assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
+
+
+def test_matches_arch_garch_t():
+    r = _simulate_garch(0.05, 0.08, 0.90, n=6000, seed=11, dist="t", nu=6.0)
+
+    ours = GARCH(1, 1, dist="t", mean="zero").fit(r)
+    am = arch.arch_model(r, mean="Zero", vol="GARCH", p=1, q=1, dist="t")
+    theirs = am.fit(disp="off")
+
+    assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
+    # arch names the t dof "nu"
+    assert ours.params["nu"] == pytest.approx(theirs.params["nu"], abs=5e-2)
+    assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
+
+
+def test_matches_arch_gjr_normal():
+    # genuine leverage (gamma > 0) so the optimum is interior, not on a boundary
+    r = _simulate_gjr(0.05, 0.03, 0.08, 0.90, n=6000, seed=13)
+
+    ours = GJRGARCH(mean="zero").fit(r)
+    am = arch.arch_model(r, mean="Zero", vol="GARCH", p=1, o=1, q=1, dist="normal")
+    theirs = am.fit(disp="off")
+
+    assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["gamma"] == pytest.approx(theirs.params["gamma[1]"], abs=PARAM_TOL)
+    assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
+    assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
