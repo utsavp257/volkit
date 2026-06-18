@@ -186,7 +186,9 @@ for normal/t, numerical for skewed-t). Both are reported as positive losses.
 optimizer from the previous fit (the standard-error Hessian is skipped here),
 then produce the one-step VaR/ES for the next day and record whether it is
 breached. VaR uses a **zero conditional mean** — the conventional, conservative
-risk choice (we don't let an estimated drift shrink the loss forecast).
+risk choice (we don't let an estimated drift shrink the loss forecast). The loop
+counts non-converged re-estimations and surfaces them on the report, so a run
+that quietly degrades is visible rather than silent.
 
 **Backtests.** *Kupiec POF* (LR ~ χ²₁) tests whether the violation rate equals
 the nominal level. *Christoffersen* adds an independence test (first-order Markov
@@ -194,6 +196,29 @@ on the hit sequence, LR ~ χ²₁) and a joint conditional-coverage test (LR ~ �
 — this is what catches violations that *cluster* in crises even when the total
 count looks right. Both baselines (historical simulation, EWMA) are scored on
 the identical out-of-sample window for a fair comparison.
+
+### Robustness & numerical care
+
+The estimator is built to fail loudly rather than silently:
+
+- **Robust standard errors** (Bollerslev-Wooldridge sandwich) by default, valid
+  under distributional misspecification; `cov_type="hessian"` for the naive
+  inverse observed information.
+- **Conditioning guard** — SEs from an ill-conditioned Hessian (`cond > 1e12`)
+  are voided with a warning instead of returned as plausible-looking garbage.
+- **Boundary detection** — a parameter pinned on a constraint (`alpha → 0`,
+  persistence `→ 1`, `|beta| → 1`, `ν → 2`, `|λ| → 1`) has its SE set to NaN with
+  a warning, since the asymptotic-normal SE is invalid there.
+- **Convergence by gradient** — convergence is judged from the gradient at the
+  optimum, not just the optimizer flag (L-BFGS-B reports spurious failures at
+  flat optima); genuine non-convergence is warned, and the rolling backtest
+  counts failed re-estimations.
+- **Warm-start safety** — the inverse parameter transform clamps so a
+  boundary fit can never produce a non-finite warm start for the next refit.
+- **Finite penalties** — invalid parameter regions return a large finite NLL so
+  the optimizer steps away cleanly rather than crashing on a NaN; the EGARCH
+  recursion uses `error_model="numpy"` so log-variance underflow yields `inf`,
+  not a `ZeroDivisionError`.
 
 ## Development
 
