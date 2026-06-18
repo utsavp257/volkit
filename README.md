@@ -107,7 +107,7 @@ src/volkit/
 ├── distributions.py   # log-liks + quantiles: normal, Student-t, Hansen skewed-t
 ├── estimation.py      # parameter transforms, neg-log-lik, MLE driver, std errors
 ├── results.py         # GARCHResults: forecasts, AIC/BIC, persistence, Ljung-Box, summary
-├── forecast.py        # placeholder for shared analytic forecasting helpers
+├── forecast.py        # shared variance forecasting: one-step + analytic/simulated term structure
 ├── cli.py             # `volkit fit` / `volkit backtest`
 ├── models/
 │   ├── base.py        # BaseGARCH: shared fit(); each model is a thin spec

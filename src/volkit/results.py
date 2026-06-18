@@ -5,6 +5,7 @@ import numpy as np
 from scipy import stats
 
 from volkit.estimation import FitOutput
+from volkit.forecast import variance_forecast
 
 
 class GARCHResults:
@@ -94,66 +95,22 @@ class GARCHResults:
         """``horizon``-step-ahead conditional variance forecast.
 
         Closed-form mean-reverting recursion for GARCH/GJR; Monte-Carlo
-        simulation for EGARCH (no closed form for the variance level).
+        simulation for EGARCH (no closed form for the variance level). Delegates
+        to :mod:`volkit.forecast`.
 
         Returns
         -------
         np.ndarray
             Length-``horizon`` array of forecast variances for ``t+1 .. t+h``.
         """
-        if horizon < 1:
-            raise ValueError("horizon must be >= 1")
         fam = getattr(self._spec, "family", "garch")
-        p = self._fit.params
-        sigma2 = self._fit.sigma2
-        eps = self._eps
-
-        if fam in ("garch", "gjr"):
-            return self._forecast_analytic(fam, p, sigma2, eps, horizon)
-        return self._forecast_egarch_sim(p, sigma2, eps, horizon)
-
-    @staticmethod
-    def _forecast_analytic(fam, p, sigma2, eps, horizon):
-        out = np.empty(horizon)
-        last_eps2 = eps[-1] ** 2
-        last_s2 = sigma2[-1]
-        if fam == "garch":
-            decay = p["alpha"] + p["beta"]
-            shock = p["alpha"] * last_eps2 + p["beta"] * last_s2
-        else:  # gjr: leverage active on the last (observed) shock
-            lev = p["gamma"] if eps[-1] < 0.0 else 0.0
-            decay = p["alpha"] + p["beta"] + p["gamma"] / 2.0
-            shock = (p["alpha"] + lev) * last_eps2 + p["beta"] * last_s2
-        out[0] = p["omega"] + shock
-        for h in range(1, horizon):
-            out[h] = p["omega"] + decay * out[h - 1]
-        return out
-
-    def _forecast_egarch_sim(self, p, sigma2, eps, horizon, n_paths=20000):
-        from volkit.distributions import e_abs_standardized_t
-
-        rng = np.random.default_rng(12345)
-        if self._spec is not None and self._spec.dist == "t":
-            nu = p["nu"]
-            e_abs = e_abs_standardized_t(nu)
-            z = rng.standard_t(nu, size=(n_paths, horizon)) * np.sqrt((nu - 2.0) / nu)
-        else:
-            e_abs = np.sqrt(2.0 / np.pi)
-            z = rng.standard_normal(size=(n_paths, horizon))
-
-        log_s2 = np.full(n_paths, np.log(sigma2[-1]))
-        z_prev = np.full(n_paths, eps[-1] / np.sqrt(sigma2[-1]))
-        out = np.empty(horizon)
-        for h in range(horizon):
-            log_s2 = (
-                p["omega"]
-                + p["alpha"] * (np.abs(z_prev) - e_abs)
-                + p["gamma"] * z_prev
-                + p["beta"] * log_s2
-            )
-            out[h] = float(np.mean(np.exp(log_s2)))
-            z_prev = z[:, h]
-        return out
+        dist = getattr(self._spec, "dist", "normal")
+        return variance_forecast(
+            fam, dist, self._fit.params,
+            last_eps=float(self._eps[-1]),
+            last_sigma2=float(self._fit.sigma2[-1]),
+            horizon=horizon,
+        )
 
     # ------------------------------------------------------------------ #
     # Diagnostics                                                        #

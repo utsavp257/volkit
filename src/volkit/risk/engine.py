@@ -16,8 +16,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from volkit.distributions import e_abs_standardized_t
 from volkit.estimation import backcast, inverse_transform
+from volkit.forecast import one_step_variance
 from volkit.risk.backtests import BacktestResult, run_backtest
 from volkit.risk.es import es_normal, es_skewt, es_student_t
 from volkit.risk.var import var_from_forecast
@@ -88,25 +88,18 @@ def backtest_var_series(
 
 
 def _one_step(spec, params: dict, train: np.ndarray) -> tuple[float, float]:
-    """One-step-ahead (mu, sigma2) given fixed params and a training window."""
+    """One-step-ahead (mu, sigma2) given fixed params and a training window.
+
+    Filters the variance recursion over the window to obtain the last residual
+    and variance, then applies the shared one-step forecast.
+    """
     mu = params.get("mu", 0.0)
     eps = train - mu
     sigma2 = spec.recursion(params, eps, backcast(eps))
-    last_e, last_s2 = eps[-1], sigma2[-1]
-
-    if spec.family == "garch":
-        s2n = params["omega"] + params["alpha"] * last_e ** 2 + params["beta"] * last_s2
-    elif spec.family == "gjr":
-        lev = params["gamma"] if last_e < 0.0 else 0.0
-        s2n = (params["omega"] + (params["alpha"] + lev) * last_e ** 2
-               + params["beta"] * last_s2)
-    else:  # egarch
-        z = last_e / np.sqrt(last_s2)
-        e_abs = e_abs_standardized_t(params["nu"]) if spec.dist == "t" else np.sqrt(2.0 / np.pi)
-        ln = (params["omega"] + params["alpha"] * (abs(z) - e_abs)
-              + params["gamma"] * z + params["beta"] * np.log(last_s2))
-        s2n = np.exp(ln)
-    return mu, float(s2n)
+    s2n = one_step_variance(
+        spec.family, spec.dist, params, float(eps[-1]), float(sigma2[-1])
+    )
+    return mu, s2n
 
 
 def rolling_backtest(

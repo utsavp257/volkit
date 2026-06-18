@@ -106,6 +106,27 @@ def skewt_quantile(alpha: float, nu: float, lam: float) -> float:
     return float(z)
 
 
+def skewt_rvs(size, nu: float, lam: float, rng) -> np.ndarray:
+    """Draw ``size`` samples from the standardized Hansen skewed-t.
+
+    Inverse-CDF sampling (vectorized): ``z = Q(U)`` for ``U ~ Uniform(0, 1)``,
+    reusing the piecewise quantile construction. Used to simulate EGARCH
+    variance forecasts under skewed-t innovations.
+    """
+    if nu <= 2.0 or abs(lam) >= 1.0:
+        raise ValueError("skewed-t requires nu > 2 and |lambda| < 1")
+    a, b, _ = _hansen_constants(nu, lam)
+    scale = np.sqrt((nu - 2.0) / nu)
+    u = rng.random(size)
+    left = u < (1.0 - lam) / 2.0
+    out = np.empty_like(u)
+    ul = u[left] / (1.0 - lam)
+    out[left] = ((1.0 - lam) * scale * stats.t.ppf(ul, nu) - a) / b
+    ur = 0.5 + (u[~left] - (1.0 - lam) / 2.0) / (1.0 + lam)
+    out[~left] = ((1.0 + lam) * scale * stats.t.ppf(ur, nu) - a) / b
+    return out
+
+
 def e_abs_skewt(nu: float, lam: float) -> float:
     """E|z| for the standardized skewed-t (numeric; used by EGARCH)."""
     from scipy import integrate
