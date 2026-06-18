@@ -98,6 +98,95 @@ innovation closes that gap, which is what lifts GARCH-skewt over the line.
 (p-values are from a single reproducible run; exact figures shift slightly with
 the data vintage.)
 
+## Project layout
+
+```
+src/volkit/
+├── data.py            # price fetch (yfinance->Stooq, cached) + percent log returns
+├── recursions.py      # Numba @njit variance recursions: GARCH / GJR / EGARCH
+├── distributions.py   # log-liks + quantiles: normal, Student-t, Hansen skewed-t
+├── estimation.py      # parameter transforms, neg-log-lik, MLE driver, std errors
+├── results.py         # GARCHResults: forecasts, AIC/BIC, persistence, Ljung-Box, summary
+├── forecast.py        # placeholder for shared analytic forecasting helpers
+├── cli.py             # `volkit fit` / `volkit backtest`
+├── models/
+│   ├── base.py        # BaseGARCH: shared fit(); each model is a thin spec
+│   ├── garch.py       # GARCH(1,1)
+│   ├── gjr.py         # GJR-GARCH(1,1,1)  (leverage)
+│   └── egarch.py      # EGARCH(1,1)       (log-variance, asymmetric)
+└── risk/
+    ├── var.py         # one-step Value-at-Risk from a conditional forecast
+    ├── es.py          # Expected Shortfall (normal / t / skewed-t)
+    ├── backtests.py   # Kupiec POF, Christoffersen independence + conditional coverage
+    ├── benchmarks.py  # historical-simulation VaR, EWMA (RiskMetrics) VaR
+    └── engine.py      # rolling out-of-sample backtest loop + BacktestReport
+
+examples/   fit_sp500.py (cond-vol figure)  ·  var_backtest.py (comparison + exceptions plot)
+tests/      recursions · recovery · arch oracle · risk measures · backtests · benchmarks
+```
+
+A model is essentially a **spec** — its variance recursion, parameter names,
+transform family (`garch`/`gjr`/`egarch`), and innovation distribution. The
+heavy machinery (transforms, optimizer, standard errors) lives once in
+`estimation.py` and is shared across all models.
+
+## How it works (methodology)
+
+**Data.** Adjusted-close prices → log returns `r_t = ln(P_t/P_{t-1})`, scaled to
+**percent** (×100) to keep the optimizer well conditioned (this scales `omega`
+by 100²). De-meaning is off by default; the models carry the mean themselves.
+
+**Estimation by unconstrained reparameterization.** Rather than hand SciPy
+explicit constraints, the optimizer works in an unconstrained space and the
+parameters are mapped back so the constraints hold *by construction*:
+
+- `omega > 0` via softplus (GARCH/GJR); free real for EGARCH (it works in
+  log-variance).
+- `alpha, beta ≥ 0` with `alpha + beta < 1` via a persistence × simplex-split
+  map (GARCH); a 3-way softmax for GJR so `alpha + beta + gamma/2 < 1`.
+- `|beta| < 1` via tanh (EGARCH).
+- `nu > 2` via `2 + softplus`; skew `|lambda| < 1` via tanh; `mu` a free real.
+
+The negative log-likelihood runs the Numba recursion, evaluates the distribution
+log-likelihood, and returns a finite penalty on invalid regions so L-BFGS-B
+steps away cleanly. **Standard errors** come from the inverse numerical Hessian
+of the neg-log-likelihood, pushed through the transform with the **delta method**
+(numerical Jacobian) so they are reported in the natural parameter space.
+
+**Backcast.** The recursion seed `sigma2[0]` uses a RiskMetrics-style EWMA of
+early squared residuals (λ = 0.94) rather than a flat sample variance — this
+matches the `arch` oracle and removes an otherwise O(1) offset in the
+log-likelihood; the seed only perturbs the first few `sigma2[t]`.
+
+**Innovations.** Gaussian and standardized (unit-variance) Student-t, plus the
+**Hansen (1994) skewed-t** — a unit-variance density whose two halves are
+rescaled t's, giving a fatter left tail for `lambda < 0`. Its quantile (for VaR)
+is built from the textbook `t.ppf`; its `E|z|` (for EGARCH) and tail mean (for
+ES) are integrated numerically. All three reduce to the symmetric/Gaussian cases
+in the appropriate limits, which the tests check.
+
+**Forecasting.** GARCH/GJR variance forecasts use the closed-form mean-reverting
+recursion (toward `omega/(1−persistence)`); EGARCH has no closed form for the
+variance *level*, so it is simulated.
+
+**Risk measures.** `VaR_alpha = −(mu + sigma·q_alpha)` with `q_alpha` the
+standardized-innovation quantile; ES is the conditional tail mean (closed form
+for normal/t, numerical for skewed-t). Both are reported as positive losses.
+
+**Rolling backtest protocol.** For each day we estimate on a trailing window
+(default 1,500 days), re-estimating every `k` days and **warm-starting** the
+optimizer from the previous fit (the standard-error Hessian is skipped here),
+then produce the one-step VaR/ES for the next day and record whether it is
+breached. VaR uses a **zero conditional mean** — the conventional, conservative
+risk choice (we don't let an estimated drift shrink the loss forecast).
+
+**Backtests.** *Kupiec POF* (LR ~ χ²₁) tests whether the violation rate equals
+the nominal level. *Christoffersen* adds an independence test (first-order Markov
+on the hit sequence, LR ~ χ²₁) and a joint conditional-coverage test (LR ~ χ²₂)
+— this is what catches violations that *cluster* in crises even when the total
+count looks right. Both baselines (historical simulation, EWMA) are scored on
+the identical out-of-sample window for a fair comparison.
+
 ## Development
 
 ```bash
