@@ -19,6 +19,7 @@ the delta method (numerical Jacobian), so the reported SEs are in the natural
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -48,8 +49,10 @@ def _softplus(x: float) -> float:
 
 
 def _inv_softplus(y: float) -> float:
-    # inverse of log(1+e^x); stable for large y
-    return float(y + np.log1p(-np.exp(-y))) if y > 0 else float(np.log(np.expm1(y)))
+    # inverse of log(1+e^x); softplus output is always > 0, but floor the input
+    # so a boundary parameter (e.g. omega -> 0) maps to a finite theta, not -inf.
+    y = max(float(y), 1e-12)
+    return float(y + np.log1p(-np.exp(-y)))
 
 
 def _sigmoid(x: float) -> float:
@@ -59,6 +62,17 @@ def _sigmoid(x: float) -> float:
 def _logit(p: float) -> float:
     p = min(max(p, 1e-12), 1.0 - 1e-12)
     return float(np.log(p / (1.0 - p)))
+
+
+def _atanh(x: float) -> float:
+    # clamp into (-1, 1) so |beta| or |lambda| at the boundary stays finite
+    x = min(max(float(x), -1.0 + 1e-12), 1.0 - 1e-12)
+    return float(np.arctanh(x))
+
+
+def _log_ratio(num: float, den: float) -> float:
+    # warm-start-safe log(num/den) with both shares floored away from zero
+    return float(np.log(max(num, 1e-12) / max(den, 1e-12)))
 
 
 # --------------------------------------------------------------------------- #
@@ -154,18 +168,18 @@ def inverse_transform(params: dict[str, float], spec) -> np.ndarray:
         w_b = params["beta"] / s
         theta.append(_inv_softplus(params["omega"]))
         theta.append(_logit(s))
-        theta.append(float(np.log(w_a / w_b)))
-        theta.append(float(np.log(w_g / w_b)))
+        theta.append(_log_ratio(w_a, w_b))
+        theta.append(_log_ratio(w_g, w_b))
     elif spec.family == "egarch":
         theta.append(params["omega"])
         theta.append(params["alpha"])
         theta.append(params["gamma"])
-        theta.append(float(np.arctanh(params["beta"])))
+        theta.append(_atanh(params["beta"]))
 
     if spec.dist in ("t", "skewt"):
         theta.append(_inv_softplus(params["nu"] - 2.0))
     if spec.dist == "skewt":
-        theta.append(float(np.arctanh(params["lambda"])))
+        theta.append(_atanh(params["lambda"]))
     return np.asarray(theta, dtype=float)
 
 
@@ -286,7 +300,8 @@ def _standard_errors(theta_hat: np.ndarray, y: np.ndarray, spec) -> dict[str, fl
 # Driver                                                                      #
 # --------------------------------------------------------------------------- #
 def fit_mle(
-    y: np.ndarray, spec, x0: np.ndarray | None = None, se: bool = True
+    y: np.ndarray, spec, x0: np.ndarray | None = None, se: bool = True,
+    warn: bool = True,
 ) -> FitOutput:
     """Maximum-likelihood estimation for a GARCH-family ``spec``.
 
@@ -303,6 +318,9 @@ def fit_mle(
         Compute standard errors (numerical Hessian + delta method). Set to
         ``False`` in the rolling backtest, where only point estimates are
         needed and the Hessian dominates the per-refit cost.
+    warn : bool
+        Emit a warning if the optimizer reports non-convergence. The rolling
+        backtest sets this ``False`` and tracks failures itself.
     """
     y = np.ascontiguousarray(y, dtype=np.float64)
     if x0 is None:
@@ -312,6 +330,23 @@ def fit_mle(
         negloglik, x0, args=(y, spec), method="L-BFGS-B",
         options={"maxiter": 1000, "ftol": 1e-12, "gtol": 1e-8},
     )
+
+    # L-BFGS-B frequently reports ABNORMAL_TERMINATION_IN_LNSRCH at a perfectly
+    # flat optimum (the line search can't improve a point that is already
+    # optimal). Treat a small gradient as converged so the warning flags real
+    # failures, not these false alarms. The threshold is relative to the
+    # objective so it scales with the sample size.
+    converged = bool(res.success)
+    grad = getattr(res, "jac", None)
+    if not converged and grad is not None and np.all(np.isfinite(grad)):
+        gtol = 1e-4 * max(1.0, abs(float(res.fun)))
+        converged = float(np.max(np.abs(grad))) <= gtol
+
+    if warn and not converged:
+        warnings.warn(
+            f"{type(spec).__name__} MLE did not converge: {res.message}",
+            stacklevel=2,
+        )
 
     params = transform_params(res.x, spec)
     sigma2, eps = _sigma2_and_eps(params, y, spec)
@@ -326,7 +361,7 @@ def fit_mle(
         loglik=-float(res.fun),
         sigma2=sigma2,
         std_errors=std_errors,
-        converged=bool(res.success),
+        converged=converged,
         n_obs=int(y.shape[0]),
         eps=eps,
     )

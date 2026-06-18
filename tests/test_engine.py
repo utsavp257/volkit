@@ -34,6 +34,9 @@ def test_shapes_alignment_and_hit_definition():
     # a hit is exactly a loss exceeding VaR
     assert np.array_equal(rep.hits, (rep.returns < -rep.var).astype(int))
     assert rep.result.n_violations == int(rep.hits.sum())
+    # refit accounting is surfaced
+    assert rep.n_refits > 0
+    assert 0 <= rep.n_failed_refits <= rep.n_refits
 
 
 def test_first_oos_var_matches_manual_fit():

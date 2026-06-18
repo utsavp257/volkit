@@ -46,7 +46,8 @@ class BaseGARCH(ABC):
         """Return the conditional variance path ``sigma2`` for innovations ``eps``."""
 
     def fit(
-        self, returns: np.ndarray, x0: np.ndarray | None = None, se: bool = True
+        self, returns: np.ndarray, x0: np.ndarray | None = None, se: bool = True,
+        warn: bool = True,
     ) -> GARCHResults:
         """Estimate the model by maximum likelihood and wrap the fit.
 
@@ -56,9 +57,10 @@ class BaseGARCH(ABC):
 
         ``se=False`` skips the standard-error computation (used by the rolling
         backtest, where only point estimates drive the next VaR forecast).
+        ``warn=False`` suppresses the non-convergence warning.
         """
         y = np.ascontiguousarray(returns, dtype=np.float64)
-        fit = fit_mle(y, spec=self, x0=x0, se=se)
+        fit = fit_mle(y, spec=self, x0=x0, se=se, warn=warn)
         mu = fit.params.get("mu", 0.0)
         eps = y - mu
         return GARCHResults(fit, eps=eps, spec=self, y=y)

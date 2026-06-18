@@ -45,6 +45,10 @@ class GARCHResults:
         return self._fit.loglik
 
     @property
+    def converged(self) -> bool:
+        return self._fit.converged
+
+    @property
     def conditional_volatility(self) -> np.ndarray:
         return np.sqrt(self._fit.sigma2)
 

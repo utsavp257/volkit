@@ -12,6 +12,7 @@ variance recursion is filtered forward to produce each day's forecast.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -33,6 +34,8 @@ class BacktestReport:
     hits: np.ndarray             # 1 where the realized loss exceeded VaR
     index: np.ndarray | None     # dates for the out-of-sample window, if provided
     result: BacktestResult
+    n_refits: int = 0            # re-estimations performed (0 for benchmark series)
+    n_failed_refits: int = 0     # re-estimations that did not converge
 
     def to_text(self, title: str | None = None) -> str:
         r = self.result
@@ -52,6 +55,9 @@ class BacktestReport:
         lines.append(f"Christoffersen CC : stat={r.christoffersen_stat:7.3f}  "
                      f"p={r.christoffersen_pvalue:.4f}  "
                      f"{'PASS' if r.christoffersen_pvalue > 0.05 else 'FAIL'}")
+        if self.n_refits:
+            lines.append(f"re-estimations    : {self.n_refits}  "
+                         f"(non-converged: {self.n_failed_refits})")
         return "\n".join(lines)
 
 
@@ -145,11 +151,16 @@ def rolling_backtest(
 
     params: dict | None = None
     theta_ws: np.ndarray | None = None
+    n_refits = 0
+    n_failed_refits = 0
     for j, i in enumerate(range(window, n)):
         start = 0 if expanding else i - window
         train = returns[start:i]
         if j % refit_every == 0:
-            res = model.fit(train, x0=theta_ws, se=False)
+            res = model.fit(train, x0=theta_ws, se=False, warn=False)
+            n_refits += 1
+            if not res.converged:
+                n_failed_refits += 1
             params = res.params
             theta_ws = inverse_transform(params, model)
 
@@ -165,6 +176,13 @@ def rolling_backtest(
         else:
             es_out[j] = es_normal(mu, sigma, alpha)
 
+    if n_failed_refits:
+        warnings.warn(
+            f"{n_failed_refits}/{n_refits} re-estimations did not converge during "
+            f"the rolling backtest; their VaR forecasts may be unreliable.",
+            stacklevel=2,
+        )
+
     hits = (realized < -var_out).astype(int)
     result = run_backtest(hits, alpha)
     idx = None if index is None else np.asarray(index)[window:]
@@ -177,4 +195,6 @@ def rolling_backtest(
         hits=hits,
         index=idx,
         result=result,
+        n_refits=n_refits,
+        n_failed_refits=n_failed_refits,
     )
