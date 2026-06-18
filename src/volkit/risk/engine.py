@@ -55,6 +55,38 @@ class BacktestReport:
         return "\n".join(lines)
 
 
+def backtest_var_series(
+    returns: np.ndarray,
+    var: np.ndarray,
+    alpha: float,
+    start: int,
+    label: str,
+    index=None,
+) -> BacktestReport:
+    """Backtest a precomputed one-step VaR series over ``returns[start:]``.
+
+    Lets the benchmark models (historical, EWMA) be scored on exactly the same
+    out-of-sample window as the GARCH rolling backtest.
+    """
+    returns = np.asarray(returns, dtype=float)
+    var = np.asarray(var, dtype=float)
+    realized = returns[start:]
+    var_oos = var[start:]
+    hits = (realized < -var_oos).astype(int)
+    result = run_backtest(hits, alpha)
+    idx = None if index is None else np.asarray(index)[start:]
+    return BacktestReport(
+        label=label,
+        alpha=alpha,
+        returns=realized,
+        var=var_oos,
+        es=np.full_like(var_oos, np.nan),
+        hits=hits,
+        index=idx,
+        result=result,
+    )
+
+
 def _one_step(spec, params: dict, train: np.ndarray) -> tuple[float, float]:
     """One-step-ahead (mu, sigma2) given fixed params and a training window."""
     mu = params.get("mu", 0.0)
