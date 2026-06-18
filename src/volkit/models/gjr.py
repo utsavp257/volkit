@@ -10,8 +10,7 @@ class GJRGARCH(BaseGARCH):
 
     @property
     def param_names(self):
-        names = ["omega", "alpha", "gamma", "beta"]
-        return names + (["nu"] if self.dist == "t" else [])
+        return ["omega", "alpha", "gamma", "beta"] + self._tail_param_names()
 
     def recursion(self, params, eps, backcast):
         return gjr_recursion(params["omega"], params["alpha"], params["gamma"],

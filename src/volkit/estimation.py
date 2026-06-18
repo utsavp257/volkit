@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import optimize
 
-from volkit.distributions import normal_loglik, student_t_loglik
+from volkit.distributions import normal_loglik, skewt_loglik, student_t_loglik
 
 _BIG = 1e10  # finite penalty handed to the optimizer for invalid parameter regions
 
@@ -72,14 +72,21 @@ def _core_names(family: str) -> list[str]:
     raise ValueError(f"unknown family {family!r}")
 
 
+def _tail_names(dist: str) -> list[str]:
+    if dist == "t":
+        return ["nu"]
+    if dist == "skewt":
+        return ["nu", "lambda"]
+    return []
+
+
 def param_layout(spec) -> list[str]:
     """Ordered names of the estimated parameters (matches the theta vector)."""
     names: list[str] = []
     if spec.mean == "constant":
         names.append("mu")
     names += _core_names(spec.family)
-    if spec.dist == "t":
-        names.append("nu")
+    names += _tail_names(spec.dist)
     return names
 
 
@@ -120,8 +127,11 @@ def transform_params(theta: np.ndarray, spec) -> dict[str, float]:
     else:  # pragma: no cover - guarded earlier
         raise ValueError(f"unknown family {spec.family!r}")
 
-    if spec.dist == "t":
+    if spec.dist in ("t", "skewt"):
         out["nu"] = 2.0 + _softplus(theta[i])
+        i += 1
+    if spec.dist == "skewt":
+        out["lambda"] = float(np.tanh(theta[i]))  # |lambda| < 1
         i += 1
     return out
 
@@ -152,8 +162,10 @@ def inverse_transform(params: dict[str, float], spec) -> np.ndarray:
         theta.append(params["gamma"])
         theta.append(float(np.arctanh(params["beta"])))
 
-    if spec.dist == "t":
+    if spec.dist in ("t", "skewt"):
         theta.append(_inv_softplus(params["nu"] - 2.0))
+    if spec.dist == "skewt":
+        theta.append(float(np.arctanh(params["lambda"])))
     return np.asarray(theta, dtype=float)
 
 
@@ -200,6 +212,8 @@ def negloglik(theta: np.ndarray, y: np.ndarray, spec) -> float:
         return _BIG
     if spec.dist == "t":
         ll = student_t_loglik(eps, sigma2, params["nu"])
+    elif spec.dist == "skewt":
+        ll = skewt_loglik(eps, sigma2, params["nu"], params["lambda"])
     else:
         ll = normal_loglik(eps, sigma2)
     if not np.isfinite(ll):
@@ -234,8 +248,10 @@ def _default_params(y: np.ndarray, spec) -> dict[str, float]:
             beta=beta,
         )
 
-    if spec.dist == "t":
+    if spec.dist in ("t", "skewt"):
         params["nu"] = 8.0
+    if spec.dist == "skewt":
+        params["lambda"] = -0.1  # mild negative skew start (typical for equities)
     return params
 
 
@@ -269,7 +285,9 @@ def _standard_errors(theta_hat: np.ndarray, y: np.ndarray, spec) -> dict[str, fl
 # --------------------------------------------------------------------------- #
 # Driver                                                                      #
 # --------------------------------------------------------------------------- #
-def fit_mle(y: np.ndarray, spec, x0: np.ndarray | None = None) -> FitOutput:
+def fit_mle(
+    y: np.ndarray, spec, x0: np.ndarray | None = None, se: bool = True
+) -> FitOutput:
     """Maximum-likelihood estimation for a GARCH-family ``spec``.
 
     Parameters
@@ -281,6 +299,10 @@ def fit_mle(y: np.ndarray, spec, x0: np.ndarray | None = None) -> FitOutput:
     x0 : np.ndarray, optional
         Unconstrained warm-start vector (e.g. ``inverse_transform`` of a prior
         fit). Used by the rolling backtest to accelerate re-estimation.
+    se : bool
+        Compute standard errors (numerical Hessian + delta method). Set to
+        ``False`` in the rolling backtest, where only point estimates are
+        needed and the Hessian dominates the per-refit cost.
     """
     y = np.ascontiguousarray(y, dtype=np.float64)
     if x0 is None:
@@ -293,7 +315,11 @@ def fit_mle(y: np.ndarray, spec, x0: np.ndarray | None = None) -> FitOutput:
 
     params = transform_params(res.x, spec)
     sigma2, eps = _sigma2_and_eps(params, y, spec)
-    std_errors = _standard_errors(res.x, y, spec)
+    std_errors = (
+        _standard_errors(res.x, y, spec)
+        if se
+        else {n: float("nan") for n in param_layout(spec)}
+    )
 
     return FitOutput(
         params=params,

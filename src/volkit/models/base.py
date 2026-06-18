@@ -19,12 +19,19 @@ class BaseGARCH(ABC):
     family: str
 
     def __init__(self, dist: str = "normal", mean: str = "constant"):
-        if dist not in ("normal", "t"):
-            raise ValueError(f"dist must be 'normal' or 't', got {dist!r}")
+        if dist not in ("normal", "t", "skewt"):
+            raise ValueError(f"dist must be 'normal', 't', or 'skewt', got {dist!r}")
         if mean not in ("constant", "zero"):
             raise ValueError(f"mean must be 'constant' or 'zero', got {mean!r}")
-        self.dist = dist  # "normal" | "t"
+        self.dist = dist  # "normal" | "t" | "skewt"
         self.mean = mean  # "constant" (estimate mu) | "zero"
+
+    def _tail_param_names(self) -> list[str]:
+        if self.dist == "t":
+            return ["nu"]
+        if self.dist == "skewt":
+            return ["nu", "lambda"]
+        return []
 
     @property
     @abstractmethod
@@ -38,15 +45,20 @@ class BaseGARCH(ABC):
     ) -> np.ndarray:
         """Return the conditional variance path ``sigma2`` for innovations ``eps``."""
 
-    def fit(self, returns: np.ndarray, x0: np.ndarray | None = None) -> GARCHResults:
+    def fit(
+        self, returns: np.ndarray, x0: np.ndarray | None = None, se: bool = True
+    ) -> GARCHResults:
         """Estimate the model by maximum likelihood and wrap the fit.
 
         The constant mean ``mu`` (when ``mean='constant'``) is estimated jointly
         with the variance parameters; ``eps = returns - mu``. The variance
-        recursion is seeded with the sample variance of ``eps`` (the backcast).
+        recursion is seeded with an EWMA backcast of ``eps**2``.
+
+        ``se=False`` skips the standard-error computation (used by the rolling
+        backtest, where only point estimates drive the next VaR forecast).
         """
         y = np.ascontiguousarray(returns, dtype=np.float64)
-        fit = fit_mle(y, spec=self, x0=x0)
+        fit = fit_mle(y, spec=self, x0=x0, se=se)
         mu = fit.params.get("mu", 0.0)
         eps = y - mu
         return GARCHResults(fit, eps=eps, spec=self, y=y)

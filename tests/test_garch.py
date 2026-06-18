@@ -24,7 +24,7 @@ def _returns(seed=0, n=1500):
 
 
 @pytest.mark.parametrize("model", [GARCH, GJRGARCH, EGARCH])
-@pytest.mark.parametrize("dist", ["normal", "t"])
+@pytest.mark.parametrize("dist", ["normal", "t", "skewt"])
 def test_fit_runs_and_reports(model, dist):
     r = _returns()
     res = model(dist=dist) if model is not GARCH else GARCH(1, 1, dist=dist)
@@ -33,8 +33,10 @@ def test_fit_runs_and_reports(model, dist):
     # every estimated parameter present and finite
     for name in res.params:
         assert np.isfinite(res.params[name])
-    if dist == "t":
+    if dist in ("t", "skewt"):
         assert res.params["nu"] > 2.0
+    if dist == "skewt":
+        assert abs(res.params["lambda"]) < 1.0
 
     # reporting helpers don't blow up
     assert np.isfinite(res.aic()) and np.isfinite(res.bic())

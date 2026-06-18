@@ -18,8 +18,7 @@ class GARCH(BaseGARCH):
 
     @property
     def param_names(self) -> list[str]:
-        names = ["omega", "alpha", "beta"]
-        return names + (["nu"] if self.dist == "t" else [])
+        return ["omega", "alpha", "beta"] + self._tail_param_names()
 
     def recursion(self, params, eps, backcast):
         return garch_recursion(params["omega"], params["alpha"], params["beta"], eps, backcast)

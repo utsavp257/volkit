@@ -8,7 +8,9 @@ is the alpha-quantile of ``z``. Both functions return ES as a positive loss.
 from __future__ import annotations
 
 import numpy as np
-from scipy import stats
+from scipy import integrate, stats
+
+from volkit.distributions import skewt_quantile
 
 
 def es_normal(mu: float, sigma: float, alpha: float) -> float:
@@ -37,4 +39,19 @@ def es_student_t(mu: float, sigma: float, alpha: float, nu: float) -> float:
     pdf = stats.t.pdf(t_q, nu)
     scale = np.sqrt((nu - 2.0) / nu)           # textbook -> unit variance
     tail_mean_z = -scale * pdf / alpha * (nu + t_q ** 2) / (nu - 1.0)
+    return float(-(mu + sigma * tail_mean_z))
+
+
+def es_skewt(mu: float, sigma: float, alpha: float, nu: float, lam: float) -> float:
+    """Expected Shortfall for the standardized Hansen skewed-t.
+
+    Computed as ``ES = -(mu + sigma * (1/alpha) integral_0^alpha Q(u) du)`` where
+    ``Q`` is the skewed-t quantile function. The integral of the quantile over
+    the tail is the tail mean; it is evaluated numerically because the skewed-t
+    tail mean has no compact closed form.
+    """
+    tail_mean_z, _ = integrate.quad(
+        lambda u: skewt_quantile(u, nu, lam), 0.0, alpha, limit=200
+    )
+    tail_mean_z /= alpha
     return float(-(mu + sigma * tail_mean_z))

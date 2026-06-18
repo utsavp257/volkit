@@ -99,6 +99,22 @@ def test_matches_arch_garch_t():
     assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
 
 
+def test_matches_arch_garch_skewt():
+    # arch's 'skewt' is Hansen's skewed-t; names the dof 'eta' and skew 'lambda'
+    r = _simulate_garch(0.05, 0.08, 0.90, n=6000, seed=17, dist="t", nu=7.0)
+
+    ours = GARCH(1, 1, dist="skewt", mean="zero").fit(r)
+    am = arch.arch_model(r, mean="Zero", vol="GARCH", p=1, q=1, dist="skewt")
+    theirs = am.fit(disp="off")
+
+    assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
+    assert ours.params["nu"] == pytest.approx(theirs.params["eta"], abs=1e-1)
+    assert ours.params["lambda"] == pytest.approx(theirs.params["lambda"], abs=1e-2)
+    assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
+
+
 def test_matches_arch_gjr_normal():
     # genuine leverage (gamma > 0) so the optimum is interior, not on a boundary
     r = _simulate_gjr(0.05, 0.03, 0.08, 0.90, n=6000, seed=13)

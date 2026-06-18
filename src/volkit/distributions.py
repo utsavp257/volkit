@@ -59,6 +59,68 @@ def student_t_quantile(alpha: float, nu: float) -> float:
     return float(stats.t.ppf(alpha, nu) * np.sqrt((nu - 2.0) / nu))
 
 
+def _hansen_constants(nu: float, lam: float):
+    """(a, b, c) constants for Hansen's (1994) standardized skewed-t."""
+    c = np.exp(special.gammaln((nu + 1.0) / 2.0) - special.gammaln(nu / 2.0)) / np.sqrt(
+        np.pi * (nu - 2.0)
+    )
+    a = 4.0 * lam * c * (nu - 2.0) / (nu - 1.0)
+    b = np.sqrt(1.0 + 3.0 * lam ** 2 - a ** 2)
+    return a, b, c
+
+
+def skewt_loglik(eps: np.ndarray, sigma2: np.ndarray, nu: float, lam: float) -> float:
+    """Hansen (1994) standardized skewed-t log-likelihood (nu > 2, |lam| < 1).
+
+    The standardized density has mean 0 and variance 1 by construction, so the
+    conditional variance is carried entirely by ``sigma2``. ``lam < 0`` encodes
+    the negative skew typical of equity returns (a fatter left tail).
+    """
+    if nu <= 2.0 or abs(lam) >= 1.0:
+        return -np.inf
+    a, b, c = _hansen_constants(nu, lam)
+    z = eps / np.sqrt(sigma2)
+    denom = np.where(z < -a / b, 1.0 - lam, 1.0 + lam)
+    kernel = ((b * z + a) / denom) ** 2 / (nu - 2.0)
+    log_g = np.log(b) + np.log(c) - (nu + 1.0) / 2.0 * np.log1p(kernel)
+    return float(np.sum(log_g - 0.5 * np.log(sigma2)))
+
+
+def skewt_quantile(alpha: float, nu: float, lam: float) -> float:
+    """alpha-quantile of the standardized Hansen skewed-t (inverse CDF).
+
+    Each tail is a rescaled Student-t, so the quantile is built from the
+    textbook ``t.ppf`` (Jondeau & Rockinger 2003 form).
+    """
+    if nu <= 2.0 or abs(lam) >= 1.0:
+        raise ValueError("skewed-t requires nu > 2 and |lambda| < 1")
+    a, b, _ = _hansen_constants(nu, lam)
+    scale = np.sqrt((nu - 2.0) / nu)  # textbook-t -> unit variance
+    if alpha < (1.0 - lam) / 2.0:
+        inner = stats.t.ppf(alpha / (1.0 - lam), nu)
+        z = ((1.0 - lam) * scale * inner - a) / b
+    else:
+        p = 0.5 + (alpha - (1.0 - lam) / 2.0) / (1.0 + lam)
+        inner = stats.t.ppf(p, nu)
+        z = ((1.0 + lam) * scale * inner - a) / b
+    return float(z)
+
+
+def e_abs_skewt(nu: float, lam: float) -> float:
+    """E|z| for the standardized skewed-t (numeric; used by EGARCH)."""
+    from scipy import integrate
+
+    a, b, c = _hansen_constants(nu, lam)
+
+    def pdf(z):
+        denom = (1.0 - lam) if z < -a / b else (1.0 + lam)
+        kernel = ((b * z + a) / denom) ** 2 / (nu - 2.0)
+        return b * c * (1.0 + kernel) ** (-(nu + 1.0) / 2.0)
+
+    val, _ = integrate.quad(lambda z: abs(z) * pdf(z), -np.inf, np.inf, limit=200)
+    return float(val)
+
+
 def e_abs_standardized_t(nu: float) -> float:
     """E|z| for a standardized (unit-variance) Student-t with nu > 2 dof.
 
