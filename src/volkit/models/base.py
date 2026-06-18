@@ -1,7 +1,8 @@
 """Abstract base for GARCH-family models.
 
 A model is mostly a *spec*: which recursion, which parameter names, which
-transform, which distribution. The estimation machinery is shared.
+transform family, which innovation distribution. The estimation machinery in
+``volkit.estimation`` is shared across every model and reads these attributes.
 """
 from __future__ import annotations
 
@@ -14,24 +15,38 @@ from volkit.results import GARCHResults
 
 
 class BaseGARCH(ABC):
-    def __init__(self, dist: str = "normal"):
+    #: transform family used by the optimizer: "garch" | "gjr" | "egarch"
+    family: str
+
+    def __init__(self, dist: str = "normal", mean: str = "constant"):
+        if dist not in ("normal", "t"):
+            raise ValueError(f"dist must be 'normal' or 't', got {dist!r}")
+        if mean not in ("constant", "zero"):
+            raise ValueError(f"mean must be 'constant' or 'zero', got {mean!r}")
         self.dist = dist  # "normal" | "t"
+        self.mean = mean  # "constant" (estimate mu) | "zero"
 
     @property
     @abstractmethod
     def param_names(self) -> list[str]:
+        """Variance-equation parameter names (plus ``nu`` when ``dist='t'``)."""
         ...
 
     @abstractmethod
-    def recursion(self, params: dict[str, float], eps: np.ndarray, backcast: float) -> np.ndarray:
-        """Return the conditional variance path."""
+    def recursion(
+        self, params: dict[str, float], eps: np.ndarray, backcast: float
+    ) -> np.ndarray:
+        """Return the conditional variance path ``sigma2`` for innovations ``eps``."""
 
-    def fit(self, returns: np.ndarray) -> GARCHResults:
-        """De-mean returns into eps, run MLE, wrap in GARCHResults.
+    def fit(self, returns: np.ndarray, x0: np.ndarray | None = None) -> GARCHResults:
+        """Estimate the model by maximum likelihood and wrap the fit.
 
-        TODO(impl): handle the constant mean mu as a free parameter (or subtract
-        the sample mean for a simpler v0). backcast = sample variance of eps.
+        The constant mean ``mu`` (when ``mean='constant'``) is estimated jointly
+        with the variance parameters; ``eps = returns - mu``. The variance
+        recursion is seeded with the sample variance of ``eps`` (the backcast).
         """
-        eps = np.asarray(returns, dtype=float)
-        fit = fit_mle(eps, spec=self)
-        return GARCHResults(fit, eps)
+        y = np.ascontiguousarray(returns, dtype=np.float64)
+        fit = fit_mle(y, spec=self, x0=x0)
+        mu = fit.params.get("mu", 0.0)
+        eps = y - mu
+        return GARCHResults(fit, eps=eps, spec=self, y=y)

@@ -1,7 +1,6 @@
 """Expected Shortfall (conditional). Closed forms for normal and standardized-t."""
 from __future__ import annotations
 
-import numpy as np
 from scipy import stats
 
 

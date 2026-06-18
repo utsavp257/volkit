@@ -1,8 +1,21 @@
 """MLE driver: parameter transforms, optimization, standard errors.
 
-Strategy (preferred): optimize UNCONSTRAINED transformed parameters and map back
-to the constrained space, so scipy's L-BFGS-B/BFGS can be used without explicit
-constraints. Alternative: SLSQP with inequality constraints. Pick one, document it.
+Strategy: optimize **unconstrained** transformed parameters and map them back
+to the constrained space, so SciPy's L-BFGS-B can be used without explicit
+constraint machinery. The transforms below guarantee, by construction:
+
+* ``omega > 0``                    (softplus)               [GARCH/GJR]
+* ``alpha, beta >= 0``, ``alpha + beta < 1``    (persistence x simplex split)
+* ``alpha, gamma, beta >= 0``, ``alpha + beta + gamma/2 < 1``   (GJR, 3-way split)
+* ``|beta| < 1``                   (tanh)                   [EGARCH; omega, alpha,
+                                                             gamma are free reals]
+* ``nu > 2``                       (2 + softplus)           [Student-t]
+* ``mu`` free real                                          [constant mean]
+
+Standard errors come from the inverse numerical Hessian of the negative
+log-likelihood in the *unconstrained* space, pushed through the transform with
+the delta method (numerical Jacobian), so the reported SEs are in the natural
+(constrained) parameter space.
 """
 from __future__ import annotations
 
@@ -10,6 +23,10 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy import optimize
+
+from volkit.distributions import normal_loglik, student_t_loglik
+
+_BIG = 1e10  # finite penalty handed to the optimizer for invalid parameter regions
 
 
 @dataclass
@@ -20,36 +37,250 @@ class FitOutput:
     std_errors: dict[str, float]
     converged: bool
     n_obs: int
+    eps: np.ndarray
 
 
+# --------------------------------------------------------------------------- #
+# Scalar transform helpers (numerically stable)                               #
+# --------------------------------------------------------------------------- #
+def _softplus(x: float) -> float:
+    return float(np.logaddexp(0.0, x))
+
+
+def _inv_softplus(y: float) -> float:
+    # inverse of log(1+e^x); stable for large y
+    return float(y + np.log1p(-np.exp(-y))) if y > 0 else float(np.log(np.expm1(y)))
+
+
+def _sigmoid(x: float) -> float:
+    return float(0.5 * (1.0 + np.tanh(0.5 * x)))
+
+
+def _logit(p: float) -> float:
+    p = min(max(p, 1e-12), 1.0 - 1e-12)
+    return float(np.log(p / (1.0 - p)))
+
+
+# --------------------------------------------------------------------------- #
+# Parameter layout                                                            #
+# --------------------------------------------------------------------------- #
+def _core_names(family: str) -> list[str]:
+    if family == "garch":
+        return ["omega", "alpha", "beta"]
+    if family in ("gjr", "egarch"):
+        return ["omega", "alpha", "gamma", "beta"]
+    raise ValueError(f"unknown family {family!r}")
+
+
+def param_layout(spec) -> list[str]:
+    """Ordered names of the estimated parameters (matches the theta vector)."""
+    names: list[str] = []
+    if spec.mean == "constant":
+        names.append("mu")
+    names += _core_names(spec.family)
+    if spec.dist == "t":
+        names.append("nu")
+    return names
+
+
+# --------------------------------------------------------------------------- #
+# Transforms: unconstrained theta  <->  constrained named params              #
+# --------------------------------------------------------------------------- #
 def transform_params(theta: np.ndarray, spec) -> dict[str, float]:
-    """Map unconstrained theta -> constrained named params.
+    """Map an unconstrained ``theta`` vector to a constrained named-param dict."""
+    theta = np.asarray(theta, dtype=float)
+    out: dict[str, float] = {}
+    i = 0
+    if spec.mean == "constant":
+        out["mu"] = float(theta[i])
+        i += 1
 
-    e.g. omega = softplus(theta0); (alpha, beta) via a logistic map into the
-    region alpha,beta>=0, alpha+beta<1; nu = 2 + softplus(theta_nu).
-    TODO(impl): one transform per model spec; keep it invertible for warm starts.
+    if spec.family == "garch":
+        out["omega"] = _softplus(theta[i])
+        persistence = _sigmoid(theta[i + 1])          # alpha + beta in (0, 1)
+        split = _sigmoid(theta[i + 2])                # alpha share
+        out["alpha"] = persistence * split
+        out["beta"] = persistence * (1.0 - split)
+        i += 3
+    elif spec.family == "gjr":
+        out["omega"] = _softplus(theta[i])
+        s = _sigmoid(theta[i + 1])                    # alpha + beta + gamma/2 in (0,1)
+        e1, e2 = np.exp(theta[i + 2]), np.exp(theta[i + 3])
+        z = e1 + e2 + 1.0                             # softmax over (alpha, gamma/2, beta)
+        out["alpha"] = s * (e1 / z)
+        out["gamma"] = s * (e2 / z) * 2.0
+        out["beta"] = s * (1.0 / z)
+        i += 4
+    elif spec.family == "egarch":
+        out["omega"] = float(theta[i])                # log-variance intercept (free)
+        out["alpha"] = float(theta[i + 1])            # magnitude effect (free)
+        out["gamma"] = float(theta[i + 2])            # sign/leverage effect (free)
+        out["beta"] = float(np.tanh(theta[i + 3]))    # |beta| < 1
+        i += 4
+    else:  # pragma: no cover - guarded earlier
+        raise ValueError(f"unknown family {spec.family!r}")
+
+    if spec.dist == "t":
+        out["nu"] = 2.0 + _softplus(theta[i])
+        i += 1
+    return out
+
+
+def inverse_transform(params: dict[str, float], spec) -> np.ndarray:
+    """Map constrained named params back to an unconstrained ``theta`` (warm starts)."""
+    theta: list[float] = []
+    if spec.mean == "constant":
+        theta.append(params["mu"])
+
+    if spec.family == "garch":
+        persistence = params["alpha"] + params["beta"]
+        theta.append(_inv_softplus(params["omega"]))
+        theta.append(_logit(persistence))
+        theta.append(_logit(params["alpha"] / persistence))
+    elif spec.family == "gjr":
+        s = params["alpha"] + params["beta"] + params["gamma"] / 2.0
+        w_a = params["alpha"] / s
+        w_g = (params["gamma"] / 2.0) / s
+        w_b = params["beta"] / s
+        theta.append(_inv_softplus(params["omega"]))
+        theta.append(_logit(s))
+        theta.append(float(np.log(w_a / w_b)))
+        theta.append(float(np.log(w_g / w_b)))
+    elif spec.family == "egarch":
+        theta.append(params["omega"])
+        theta.append(params["alpha"])
+        theta.append(params["gamma"])
+        theta.append(float(np.arctanh(params["beta"])))
+
+    if spec.dist == "t":
+        theta.append(_inv_softplus(params["nu"] - 2.0))
+    return np.asarray(theta, dtype=float)
+
+
+# --------------------------------------------------------------------------- #
+# Objective                                                                   #
+# --------------------------------------------------------------------------- #
+def _sigma2_and_eps(params: dict[str, float], y: np.ndarray, spec):
+    mu = params.get("mu", 0.0)
+    eps = y - mu
+    backcast = float(np.var(eps))
+    sigma2 = spec.recursion(params, eps, backcast)
+    return sigma2, eps
+
+
+def negloglik(theta: np.ndarray, y: np.ndarray, spec) -> float:
+    """Transform -> recursion -> distribution log-likelihood -> negate.
+
+    Returns a large finite penalty (not inf) on invalid parameter regions so
+    L-BFGS-B steps away rather than failing on a NaN.
     """
-    raise NotImplementedError
+    params = transform_params(theta, spec)
+    sigma2, eps = _sigma2_and_eps(params, y, spec)
+    if not np.all(np.isfinite(sigma2)) or np.any(sigma2 <= 0.0):
+        return _BIG
+    if spec.dist == "t":
+        ll = student_t_loglik(eps, sigma2, params["nu"])
+    else:
+        ll = normal_loglik(eps, sigma2)
+    if not np.isfinite(ll):
+        return _BIG
+    return -float(ll)
 
 
-def negloglik(theta: np.ndarray, eps: np.ndarray, spec) -> float:
-    """Build sigma2 via the spec's recursion, evaluate the dist loglik, negate.
+# --------------------------------------------------------------------------- #
+# Starting values                                                             #
+# --------------------------------------------------------------------------- #
+def _default_params(y: np.ndarray, spec) -> dict[str, float]:
+    var = float(np.var(y))
+    params: dict[str, float] = {}
+    if spec.mean == "constant":
+        params["mu"] = float(np.mean(y))
 
-    TODO(impl): transform_params -> recursion -> distribution loglik. Return
-    +inf on non-finite sigma2 so the optimizer backs away from bad regions.
+    if spec.family == "garch":
+        alpha, beta = 0.05, 0.90
+        params.update(omega=var * (1.0 - alpha - beta), alpha=alpha, beta=beta)
+    elif spec.family == "gjr":
+        alpha, gamma, beta = 0.03, 0.06, 0.90
+        persistence = alpha + beta + gamma / 2.0
+        params.update(
+            omega=var * (1.0 - persistence), alpha=alpha, gamma=gamma, beta=beta
+        )
+    elif spec.family == "egarch":
+        beta = 0.95
+        params.update(
+            omega=float(np.log(var)) * (1.0 - beta),
+            alpha=0.10,
+            gamma=-0.05,
+            beta=beta,
+        )
+
+    if spec.dist == "t":
+        params["nu"] = 8.0
+    return params
+
+
+# --------------------------------------------------------------------------- #
+# Standard errors                                                             #
+# --------------------------------------------------------------------------- #
+def _transform_vec(theta: np.ndarray, spec) -> np.ndarray:
+    p = transform_params(theta, spec)
+    return np.asarray([p[n] for n in param_layout(spec)], dtype=float)
+
+
+def _standard_errors(theta_hat: np.ndarray, y: np.ndarray, spec) -> dict[str, float]:
+    names = param_layout(spec)
+    nan = {n: float("nan") for n in names}
+    try:
+        import numdifftools as nd
+
+        hess = nd.Hessian(lambda th: negloglik(th, y, spec))(theta_hat)
+        cov_theta = np.linalg.inv(hess)
+        # delta method: cov(g(theta)) = J cov(theta) J^T
+        jac = nd.Jacobian(lambda th: _transform_vec(th, spec))(theta_hat)
+        cov = jac @ cov_theta @ jac.T
+        se = np.sqrt(np.diag(cov))
+        if not np.all(np.isfinite(se)):
+            return nan
+        return {n: float(s) for n, s in zip(names, se)}
+    except Exception:
+        return nan
+
+
+# --------------------------------------------------------------------------- #
+# Driver                                                                      #
+# --------------------------------------------------------------------------- #
+def fit_mle(y: np.ndarray, spec, x0: np.ndarray | None = None) -> FitOutput:
+    """Maximum-likelihood estimation for a GARCH-family ``spec``.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        Return series (already in the desired scale).
+    spec : BaseGARCH
+        Provides ``family``, ``dist``, ``mean``, ``param_names``, ``recursion``.
+    x0 : np.ndarray, optional
+        Unconstrained warm-start vector (e.g. ``inverse_transform`` of a prior
+        fit). Used by the rolling backtest to accelerate re-estimation.
     """
-    raise NotImplementedError
+    y = np.ascontiguousarray(y, dtype=np.float64)
+    if x0 is None:
+        x0 = inverse_transform(_default_params(y, spec), spec)
 
+    res = optimize.minimize(
+        negloglik, x0, args=(y, spec), method="L-BFGS-B",
+        options={"maxiter": 1000, "ftol": 1e-12, "gtol": 1e-8},
+    )
 
-def fit_mle(eps: np.ndarray, spec, x0: np.ndarray | None = None) -> FitOutput:
-    """Run the optimizer and compute standard errors.
+    params = transform_params(res.x, spec)
+    sigma2, eps = _sigma2_and_eps(params, y, spec)
+    std_errors = _standard_errors(res.x, y, spec)
 
-    TODO(impl):
-      1. choose sensible starting values (e.g. omega=var*0.1, alpha=0.05,
-         beta=0.9 mapped through the inverse transform).
-      2. optimize.minimize(negloglik, ...) with L-BFGS-B.
-      3. std errors: invert the numerical Hessian of negloglik at the optimum
-         (numdifftools.Hessian), or use the OPG/BHHH estimator.
-      4. delta-method the SEs through the parameter transform.
-    """
-    raise NotImplementedError
+    return FitOutput(
+        params=params,
+        loglik=-float(res.fun),
+        sigma2=sigma2,
+        std_errors=std_errors,
+        converged=bool(res.success),
+        n_obs=int(y.shape[0]),
+        eps=eps,
+    )

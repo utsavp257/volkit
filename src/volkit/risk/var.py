@@ -5,7 +5,6 @@ q_alpha is the alpha-quantile of the STANDARDIZED innovation distribution.
 """
 from __future__ import annotations
 
-import numpy as np
 
 
 def var_from_forecast(mu: float, sigma: float, alpha: float,

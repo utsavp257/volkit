@@ -6,6 +6,8 @@ from volkit.recursions import gjr_recursion
 
 
 class GJRGARCH(BaseGARCH):
+    family = "gjr"
+
     @property
     def param_names(self):
         names = ["omega", "alpha", "gamma", "beta"]
