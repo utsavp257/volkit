@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 arch = pytest.importorskip("arch")
-from volkit import GARCH, GJRGARCH  # noqa: E402
+from volkit import EGARCH, GARCH, GJRGARCH  # noqa: E402
 
 PARAM_TOL = 1e-3
 LL_TOL = 5e-2
@@ -50,6 +50,24 @@ def _simulate_gjr(omega, alpha, gamma, beta, n, seed, dist="normal", nu=8.0):
             lev = gamma if eps[t - 1] < 0.0 else 0.0
             sigma2 = omega + (alpha + lev) * eps[t - 1] ** 2 + beta * sigma2
         eps[t] = np.sqrt(sigma2) * z[t]
+    return eps
+
+
+def _simulate_egarch(omega, alpha, gamma, beta, n, seed, dist="normal", nu=8.0):
+    rng = np.random.default_rng(seed)
+    z = _draw(rng, n, dist, nu)
+    e_abs = np.sqrt(2.0 / np.pi) if dist == "normal" else None
+    if e_abs is None:  # standardized-t E|z|
+        from volkit.distributions import e_abs_standardized_t
+
+        e_abs = e_abs_standardized_t(nu)
+    eps = np.empty(n)
+    log_s2 = omega / (1.0 - beta)  # unconditional log-variance seed
+    for t in range(n):
+        if t:
+            z_prev = eps[t - 1] / np.sqrt(np.exp(log_s2))
+            log_s2 = omega + alpha * (abs(z_prev) - e_abs) + gamma * z_prev + beta * log_s2
+        eps[t] = np.sqrt(np.exp(log_s2)) * z[t]
     return eps
 
 
@@ -87,6 +105,20 @@ def test_matches_arch_gjr_normal():
 
     ours = GJRGARCH(mean="zero").fit(r)
     am = arch.arch_model(r, mean="Zero", vol="GARCH", p=1, o=1, q=1, dist="normal")
+    theirs = am.fit(disp="off")
+
+    assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["gamma"] == pytest.approx(theirs.params["gamma[1]"], abs=PARAM_TOL)
+    assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
+    assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
+
+
+def test_matches_arch_egarch_normal():
+    r = _simulate_egarch(-0.05, 0.12, -0.08, 0.97, n=6000, seed=21)
+
+    ours = EGARCH(mean="zero").fit(r)
+    am = arch.arch_model(r, mean="Zero", vol="EGARCH", p=1, o=1, q=1, dist="normal")
     theirs = am.fit(disp="off")
 
     assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)

@@ -39,14 +39,18 @@ def gjr_recursion(omega: float, alpha: float, gamma: float, beta: float,
     return sigma2
 
 
-@njit(cache=True)
+@njit(cache=True, error_model="numpy")
 def egarch_recursion(omega: float, alpha: float, gamma: float, beta: float,
                      eps: np.ndarray, backcast: float, e_abs_z: float) -> np.ndarray:
     """ln sigma2[t] = omega + alpha*(|z|-E|z|) + gamma*z + beta*ln sigma2[t-1].
 
     Works in log-variance so no positivity constraint is needed. `e_abs_z` is
     E|z| under the assumed innovation distribution (sqrt(2/pi) for Gaussian).
-    TODO(impl): verify the z_{t-1} = eps_{t-1}/sigma_{t-1} timing carefully.
+
+    Uses ``error_model="numpy"`` so that, when the optimizer probes extreme
+    parameters and the log-variance underflows, ``z = eps/sqrt(exp(ln s2))``
+    yields ``inf`` rather than raising; the estimation objective then rejects
+    the non-finite variance path with its finite penalty.
     """
     n = eps.shape[0]
     log_sigma2 = np.empty(n)
