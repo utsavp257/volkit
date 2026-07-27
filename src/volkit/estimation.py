@@ -134,7 +134,7 @@ def transform_params(theta: np.ndarray, spec) -> dict[str, float]:
         out["omega"] = _softplus(theta[i])
         s = _sigmoid(theta[i + 1])                    # alpha + beta + gamma/2 in (0,1)
         e1, e2 = np.exp(theta[i + 2]), np.exp(theta[i + 3])
-        z = e1 + e2 + 1.0                             # softmax over (alpha, gamma/2, beta)
+        z = e1 + e2 + 1.0            # softmax over (alpha, gamma/2, beta)
         out["alpha"] = s * (e1 / z)
         out["gamma"] = s * (e2 / z) * 2.0
         out["beta"] = s * (1.0 / z)

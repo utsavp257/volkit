@@ -24,7 +24,7 @@ dev = [
     "pytest>=7.4",
     "arch>=6.2",          # ORACLE ONLY — used in tests to validate our estimates
     "numdifftools>=0.9",  # numerical Hessian for standard errors
-    "ruff>=0.4",
+    "ruff>=0.15,<0.17",   # pinned: the default rule set shifts between minors
     "black>=24.0",
 ]
 
@@ -37,6 +37,18 @@ packages = ["src/volkit"]
 [tool.ruff]
 line-length = 88
 target-version = "py310"
+
+# Select the rule set explicitly. Ruff's *default* selection changes between
+# releases (0.16 turned on RUF/BLE/I among others), so relying on it makes the
+# lint contract a function of whichever version CI happened to install. Naming
+# the rules here keeps `ruff check` reproducible across upgrades.
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors (incl. E402: import not at top of file)
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort: import ordering
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -66,7 +66,8 @@ def _simulate_egarch(omega, alpha, gamma, beta, n, seed, dist="normal", nu=8.0):
     for t in range(n):
         if t:
             z_prev = eps[t - 1] / np.sqrt(np.exp(log_s2))
-            log_s2 = omega + alpha * (abs(z_prev) - e_abs) + gamma * z_prev + beta * log_s2
+            log_s2 = (omega + alpha * (abs(z_prev) - e_abs)
+                      + gamma * z_prev + beta * log_s2)
         eps[t] = np.sqrt(np.exp(log_s2)) * z[t]
     return eps
 
@@ -79,7 +80,9 @@ def test_matches_arch_garch_normal():
     theirs = am.fit(disp="off")
 
     assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
-    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(
+        theirs.params["alpha[1]"], abs=PARAM_TOL
+    )
     assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
     assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
     # our default robust (Bollerslev-Wooldridge) SEs match arch's robust SEs
@@ -98,7 +101,9 @@ def test_matches_arch_garch_t():
     theirs = am.fit(disp="off")
 
     assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
-    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(
+        theirs.params["alpha[1]"], abs=PARAM_TOL
+    )
     assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
     # arch names the t dof "nu"
     assert ours.params["nu"] == pytest.approx(theirs.params["nu"], abs=5e-2)
@@ -114,7 +119,9 @@ def test_matches_arch_garch_skewt():
     theirs = am.fit(disp="off")
 
     assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
-    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(
+        theirs.params["alpha[1]"], abs=PARAM_TOL
+    )
     assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
     assert ours.params["nu"] == pytest.approx(theirs.params["eta"], abs=1e-1)
     assert ours.params["lambda"] == pytest.approx(theirs.params["lambda"], abs=1e-2)
@@ -130,8 +137,12 @@ def test_matches_arch_gjr_normal():
     theirs = am.fit(disp="off")
 
     assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
-    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
-    assert ours.params["gamma"] == pytest.approx(theirs.params["gamma[1]"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(
+        theirs.params["alpha[1]"], abs=PARAM_TOL
+    )
+    assert ours.params["gamma"] == pytest.approx(
+        theirs.params["gamma[1]"], abs=PARAM_TOL
+    )
     assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
     assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)
 
@@ -144,7 +155,11 @@ def test_matches_arch_egarch_normal():
     theirs = am.fit(disp="off")
 
     assert ours.params["omega"] == pytest.approx(theirs.params["omega"], abs=PARAM_TOL)
-    assert ours.params["alpha"] == pytest.approx(theirs.params["alpha[1]"], abs=PARAM_TOL)
-    assert ours.params["gamma"] == pytest.approx(theirs.params["gamma[1]"], abs=PARAM_TOL)
+    assert ours.params["alpha"] == pytest.approx(
+        theirs.params["alpha[1]"], abs=PARAM_TOL
+    )
+    assert ours.params["gamma"] == pytest.approx(
+        theirs.params["gamma[1]"], abs=PARAM_TOL
+    )
     assert ours.params["beta"] == pytest.approx(theirs.params["beta[1]"], abs=PARAM_TOL)
     assert ours.loglik == pytest.approx(theirs.loglikelihood, abs=LL_TOL)

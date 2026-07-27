@@ -1,6 +1,5 @@
-"""GARCH(p, q). Currently supports GARCH(1,1); general lag orders are not implemented."""
+"""GARCH(p, q). Only GARCH(1,1) is implemented; general lag orders are not."""
 from __future__ import annotations
-
 
 from volkit.models.base import BaseGARCH
 from volkit.recursions import garch_recursion
@@ -21,4 +20,6 @@ class GARCH(BaseGARCH):
         return ["omega", "alpha", "beta"] + self._tail_param_names()
 
     def recursion(self, params, eps, backcast):
-        return garch_recursion(params["omega"], params["alpha"], params["beta"], eps, backcast)
+        return garch_recursion(
+            params["omega"], params["alpha"], params["beta"], eps, backcast
+        )

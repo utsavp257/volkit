@@ -1,7 +1,7 @@
 """The Numba recursions must match a pure-Python reference exactly."""
 import numpy as np
 
-from volkit.recursions import garch_recursion, gjr_recursion, egarch_recursion
+from volkit.recursions import egarch_recursion, garch_recursion, gjr_recursion
 
 
 def _ref_garch(omega, alpha, beta, eps, backcast):

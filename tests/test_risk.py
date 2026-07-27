@@ -34,5 +34,7 @@ def test_t_var_es_match_monte_carlo(alpha):
     var_mc = np.quantile(loss, 1 - alpha)
     es_mc = loss[loss >= var_mc].mean()
 
-    assert var_from_forecast(mu, sigma, alpha, "t", nu) == pytest.approx(var_mc, abs=0.02)
+    assert var_from_forecast(mu, sigma, alpha, "t", nu) == pytest.approx(
+        var_mc, abs=0.02
+    )
     assert es_student_t(mu, sigma, alpha, nu) == pytest.approx(es_mc, abs=0.02)
