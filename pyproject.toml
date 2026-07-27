@@ -9,7 +9,7 @@ description = "From-scratch GARCH-family volatility estimation and GARCH-based V
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "Your Name" }]
+authors = [{ name = "Utsav Patel" }]
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",

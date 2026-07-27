@@ -1,8 +1,9 @@
 """Numba-accelerated conditional-variance recursions.
 
 These are the hot loops. Each takes parameters + the innovation series and
-returns the conditional variance path sigma2[t]. Seed sigma2[0] with the sample
-variance (passed in as `backcast`).
+returns the conditional variance path sigma2[t]. sigma2[0] is seeded with the
+pre-sample variance passed in as `backcast` (an EWMA of early squared residuals
+— see `volkit.estimation.backcast`).
 
 IMPORTANT: keep these as plain @njit functions taking/returning ndarrays so they
 can be unit-tested against a pure-Python reference implementation.

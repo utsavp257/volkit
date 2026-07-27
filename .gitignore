@@ -13,3 +13,5 @@ data_cache/
 *.png
 !docs/*.png
 .ipynb_checkpoints/
+.claude/
+.DS_Store
