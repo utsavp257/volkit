@@ -1,6 +1,6 @@
 """Rolling out-of-sample VaR/ES backtesting engine.
 
-The production-flavored core of Phase 2. At each step we estimate the model on a
+At each step we estimate the model on a
 trailing (or expanding) window, produce the one-step-ahead VaR/ES for the next
 day, record whether that day's realized return breaches it, and roll forward.
 

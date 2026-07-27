@@ -231,4 +231,5 @@ ruff check src tests examples
 The `arch` library is a **test-only** dependency: it is used as an oracle in
 `tests/test_against_arch.py` and is never imported by `src/volkit/`.
 
-See `SCOPE.md` for the full build specification and milestone plan.
+See `SCOPE.md` for design notes: the math each component encodes, the design
+decisions behind it, and the build order I followed.

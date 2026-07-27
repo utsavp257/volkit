@@ -1,4 +1,4 @@
-"""Credibility gate (M3/M4): our estimates must match the `arch` oracle.
+"""Credibility gate: our estimates must match the `arch` oracle.
 
 `arch` is a DEV/TEST dependency only and must never be imported by src/volkit.
 

@@ -1,4 +1,4 @@
-"""Rolling out-of-sample backtest engine — the centerpiece of Phase 2."""
+"""Rolling out-of-sample backtest engine — the centerpiece of the risk module."""
 import numpy as np
 import pytest
 

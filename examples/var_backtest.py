@@ -1,4 +1,4 @@
-"""M8 deliverable: rolling out-of-sample VaR backtest and the comparison table.
+"""Rolling out-of-sample VaR backtest and the comparison table.
 
 Compares GARCH-skewt and GARCH-t against two cheap baselines (historical
 simulation and EWMA/RiskMetrics) over the same out-of-sample window, at the 5%

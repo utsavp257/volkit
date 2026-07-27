@@ -1,4 +1,4 @@
-"""M5 deliverable: fit GARCH-family models to the S&P 500 and plot conditional
+"""Fit GARCH-family models to the S&P 500 and plot conditional
 volatility over the 2008 and 2020 crises. Saves docs/cond_vol.png.
 
 Run:  python examples/fit_sp500.py

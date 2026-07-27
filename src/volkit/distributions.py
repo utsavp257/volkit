@@ -3,7 +3,7 @@
 Each distribution provides:
   - loglik(eps, sigma2, ...)  -> total log-likelihood (float)
   - quantile(alpha, ...)      -> alpha-quantile of the STANDARDIZED dist
-The quantile feeds the VaR computation in Phase 2.
+The quantile feeds the VaR computation in :mod:`volkit.risk.var`.
 
 All Student-t machinery uses the **standardized** t: the unit-variance
 reparameterization with nu > 2 degrees of freedom, so that the conditional

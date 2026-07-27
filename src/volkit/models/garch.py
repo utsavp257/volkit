@@ -1,4 +1,4 @@
-"""GARCH(p, q). v0 targets GARCH(1,1); general (p,q) is a stretch goal."""
+"""GARCH(p, q). Currently supports GARCH(1,1); general lag orders are not implemented."""
 from __future__ import annotations
 
 
@@ -13,7 +13,7 @@ class GARCH(BaseGARCH):
                  mean: str = "constant"):
         super().__init__(dist=dist, mean=mean)
         if (p, q) != (1, 1):
-            raise NotImplementedError("v0 supports GARCH(1,1); generalize in M-stretch")
+            raise NotImplementedError("only GARCH(1,1) is supported")
         self.p, self.q = p, q
 
     @property
