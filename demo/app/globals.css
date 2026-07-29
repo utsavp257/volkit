@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+/* ── volkit demo tokens ──────────────────────────────────────────────────
+   "A working paper that computes": cool paper surfaces, statistical-table
+   typography, one oxblood accent. Chart series palette validated on white:
+   oxblood / blue / amber / violet. */
+
+:root {
+  --paper: #f4f5f7;
+  --panel: #ffffff;
+  --panel-tint: #eceef2;
+  --hairline: #d7dce3;
+  --hairline-strong: #b8c0cb;
+
+  --ink: #1a2430;
+  --ink-secondary: #566373;
+  --ink-muted: #8592a3;
+
+  --accent: #8c2f39; /* oxblood — headlines, VaR line, GARCH-skewt */
+  --accent-tint: #f4e9ea;
+
+  --series-skewt: #8c2f39;
+  --series-t: #2a5db0;
+  --series-ewma: #b87a00;
+  --series-hist: #5e48b5;
+
+  --pass: #1e7a34;
+  --fail: #a03232;
+  --crisis: #e8e2d8; /* crisis-band shading */
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-panel: var(--panel);
+  --color-panel-tint: var(--panel-tint);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-accent: var(--accent);
+  --color-accent-tint: var(--accent-tint);
+  --color-pass: var(--pass);
+  --color-fail: var(--fail);
+
+  --font-display: var(--font-newsreader);
+  --font-sans: var(--font-source-sans);
+  --font-mono: var(--font-plex-mono);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-source-sans), system-ui, sans-serif;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* double rule under the masthead, journal style */
+.double-rule {
+  border-top: 3px solid var(--ink);
+  position: relative;
+}
+.double-rule::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
