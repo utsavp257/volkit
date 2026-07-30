@@ -9,8 +9,13 @@ to reproduce the Python library's statistics to 1e-3.
 
 ## Stack
 
-Next.js (App Router) · TypeScript · Tailwind v4 · hand-rolled SVG charts ·
-no backend, fully static.
+Next.js 16 (App Router) · React 19 · TypeScript · Tailwind v4 · hand-rolled SVG
+charts · no backend, fully static.
+
+Next.js 16 changed enough APIs and conventions that older tutorials and Stack
+Overflow answers are frequently wrong for it. The version-matched guides ship
+inside the package at `node_modules/next/dist/docs/` — check those before
+following anything found elsewhere, and take deprecation warnings at face value.
 
 ## Develop
 

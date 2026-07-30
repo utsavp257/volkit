@@ -1,5 +1,9 @@
+import { mkdirSync } from "node:fs";
 import { firefox } from "playwright";
-const SHOT = "/private/tmp/claude-501/-Users-utsav-projects-hackerrank-resume-test/31f055d9-1054-4b54-b4e5-9cd842599a51/scratchpad/shots";
+
+// Screenshots land in demo/.shots (gitignored). Override with SHOT_DIR.
+const SHOT = process.env.SHOT_DIR ?? new URL("../.shots", import.meta.url).pathname;
+mkdirSync(SHOT, { recursive: true });
 const browser = await firefox.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
