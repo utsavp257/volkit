@@ -1,8 +1,8 @@
 # volkit demo frontend — design
 
-Approved direction (user pre-approved the F1 pattern: polished hybrid
-showcase + interactive centerpiece, no review loop). Purpose: Vercel-deployable
-live demo linked from the Finance resume.
+A statically deployable page that presents the library's real outputs and
+recomputes the coverage tests live in the browser, rather than showing
+screenshots of results produced elsewhere.
 
 ## Direction
 
